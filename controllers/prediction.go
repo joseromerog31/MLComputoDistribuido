@@ -2,24 +2,25 @@ package controllers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os/exec"
 )
 
 type PredictionController struct {
-	WorkerName string // Identifica que worker fue procesado en el batch
-	ScriptPath string // Para el script de ML
+	WorkerName string
+	ScriptPath string
 }
 
-// Lo mínimo que ocupa el modelo, Postgress ya chambeo y tiene el feature
 type PredictionRecord struct {
 	ID                int64   `json:"id"`
 	HomeAvgGoalsLast5 float64 `json:"home_avg_goals_last5"`
 }
 
-// Grupo de registros asignado a un worker
 type PredictionBatchRequest struct {
 	Records []PredictionRecord `json:"records"`
 }
@@ -29,128 +30,79 @@ type Prediction struct {
 	Prediction float64 `json:"prediction"`
 }
 
-// JSON
 type PythonBatchResponse struct {
 	Predictions []Prediction `json:"predictions"`
 }
 
-// Recibe un batch y regresa predicciones hechas por el modelo
 type WorkerBatchResponse struct {
 	Worker      string       `json:"worker"`
 	Processed   int          `json:"processed"`
 	Predictions []Prediction `json:"predictions"`
 }
 
-func (c *PredictionController) PredictBatch(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
+// PredictRecords conserva una sola implementacion del procesamiento Python.
+// Tanto HTTP (compatibilidad) como gRPC usan esta funcion.
+func (c *PredictionController) PredictRecords(ctx context.Context, records []PredictionRecord) (WorkerBatchResponse, error) {
+	if len(records) == 0 {
+		return WorkerBatchResponse{}, errors.New("no se recibieron registros")
+	}
+	if len(records) > 5000 {
+		return WorkerBatchResponse{}, errors.New("demasiados registros (maximo 5000)")
+	}
 
-	var request PredictionBatchRequest
-
-	err := json.NewDecoder(
-		r.Body,
-	).Decode(&request)
-
+	payload, err := json.Marshal(PredictionBatchRequest{Records: records})
 	if err != nil {
-
-		http.Error(
-			w,
-			"JSON inválido",
-			http.StatusBadRequest,
-		)
-
-		return
+		return WorkerBatchResponse{}, fmt.Errorf("serializando registros: %w", err)
 	}
 
-	if len(request.Records) == 0 {
-
-		http.Error(
-			w,
-			"No se recibieron registros",
-			http.StatusBadRequest,
-		)
-
-		return
-	}
-
-	requestJSON, err := json.Marshal(
-		request,
-	)
-
-	if err != nil {
-
-		http.Error(
-			w,
-			"Error preparando datos",
-			http.StatusInternalServerError,
-		)
-
-		return
-	}
-
-	cmd := exec.Command(
-		"python3",
-		c.ScriptPath,
-	)
-
-	cmd.Stdin = bytes.NewReader(
-		requestJSON,
-	)
-
+	cmd := exec.CommandContext(ctx, "python3", c.ScriptPath)
+	cmd.Stdin = bytes.NewReader(payload)
 	output, err := cmd.Output()
-
 	if err != nil {
-
-		log.Printf(
-			"Error ejecutando Python: %v",
-			err,
-		)
-
-		http.Error(
-			w,
-			"Error ejecutando modelo",
-			http.StatusInternalServerError,
-		)
-
-		return
+		if ctx.Err() != nil {
+			return WorkerBatchResponse{}, ctx.Err()
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			log.Printf("[%s] Error Python: %s", c.WorkerName, bytes.TrimSpace(exitErr.Stderr))
+		}
+		return WorkerBatchResponse{}, fmt.Errorf("ejecutando el modelo de Python: %w", err)
 	}
 
 	var pythonResponse PythonBatchResponse
+	if err := json.Unmarshal(output, &pythonResponse); err != nil {
+		return WorkerBatchResponse{}, fmt.Errorf("interpretando respuesta de Python: %w", err)
+	}
+	if len(pythonResponse.Predictions) != len(records) {
+		return WorkerBatchResponse{}, fmt.Errorf("Python devolvio %d predicciones para %d registros", len(pythonResponse.Predictions), len(records))
+	}
+	return WorkerBatchResponse{
+		Worker:      c.WorkerName,
+		Processed:   len(records),
+		Predictions: pythonResponse.Predictions,
+	}, nil
+}
 
-	err = json.Unmarshal(
-		output,
-		&pythonResponse,
-	)
-
-	if err != nil {
-
-		log.Printf(
-			"Error leyendo respuesta Python: %v",
-			err,
-		)
-
-		http.Error(
-			w,
-			"Error procesando predicción",
-			http.StatusInternalServerError,
-		)
-
+// El endpoint HTTP permanece para compatibilidad, pero el Coordinator ya no lo utiliza.
+func (c *PredictionController) PredictBatch(w http.ResponseWriter, r *http.Request) {
+	var request PredictionBatchRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&request); err != nil {
+		http.Error(w, "JSON invalido", http.StatusBadRequest)
+		return
+	}
+	if len(request.Records) == 0 || len(request.Records) > 5000 {
+		http.Error(w, "records debe contener entre 1 y 5000 elementos", http.StatusBadRequest)
 		return
 	}
 
-	response := WorkerBatchResponse{
-		Worker:      c.WorkerName,
-		Processed:   len(request.Records),
-		Predictions: pythonResponse.Predictions,
+	result, err := c.PredictRecords(r.Context(), request.Records)
+	if err != nil {
+		log.Printf("[%s] %v", c.WorkerName, err)
+		http.Error(w, "Error ejecutando el modelo", http.StatusInternalServerError)
+		return
 	}
-
-	w.Header().Set(
-		"Content-Type",
-		"application/json",
-	)
-
-	json.NewEncoder(w).Encode(
-		response,
-	)
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(result); err != nil {
+		log.Printf("[%s] Error enviando respuesta: %v", c.WorkerName, err)
+	}
 }

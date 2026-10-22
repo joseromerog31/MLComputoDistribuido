@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -11,74 +10,94 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/reflection"
+
 	"worker/consul"
 	"worker/controllers"
+	"worker/grpcservice"
+	"worker/pb"
 	"worker/routes"
 )
 
-func envOrDefault(key, fallback string) string {
-	value := os.Getenv(key)
-	if value == "" {
-		return fallback
-	}
-	return value
-}
-
 func main() {
-	workerName := envOrDefault("WORKER_NAME", "worker-local")
-	workerHost := envOrDefault("WORKER_HOST", workerName)
-	consulAddress := envOrDefault("CONSUL_HTTP_ADDR", "http://localhost:8500")
+	workerName := os.Getenv("WORKER_NAME")
+	if workerName == "" {
+		workerName = "worker-local"
+	}
+
+	// Mantiene el registro automatico en Consul si el servicio esta configurado.
+	// Consul usa el heartbeat HTTP :8080; el Coordinator utiliza gRPC :50051.
+	var cancelConsul context.CancelFunc
+	var consulClient *consul.Client
+	if consulURL := os.Getenv("CONSUL_HTTP_ADDR"); consulURL != "" {
+		workerHost := os.Getenv("WORKER_HOST")
+		if workerHost == "" {
+			workerHost = workerName
+		}
+		consulClient = consul.NewClient(consulURL)
+		var consulCtx context.Context
+		consulCtx, cancelConsul = context.WithCancel(context.Background())
+		go consulClient.Maintain(consulCtx, workerName, workerHost)
+	}
 
 	predictionController := &controllers.PredictionController{
 		WorkerName: workerName,
 		ScriptPath: "ml/predict.py",
 	}
-	router := routes.SetupRoutes(predictionController)
-	server := &http.Server{Addr: ":8080", Handler: router}
 
-	// Reservar el puerto antes de anunciar el worker en Consul.
-	listener, err := net.Listen("tcp", server.Addr)
+	// Puerto interno igual en los tres contenedores. Docker asigna nombres distintos.
+	listener, err := net.Listen("tcp", ":50051")
 	if err != nil {
-		log.Fatalf("Error iniciando %s: %v", workerName, err)
+		log.Fatal("No se pudo abrir el puerto gRPC: ", err)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	grpcServer := grpc.NewServer()
+	pb.RegisterPredictionServiceServer(grpcServer, &grpcservice.Server{Controller: predictionController})
+	// Permite grpcurl -plaintext localhost:50051 list y describe sin -proto.
+	reflection.Register(grpcServer)
 
-	serverErrors := make(chan error, 1)
-	go func() { serverErrors <- server.Serve(listener) }()
-	log.Printf("%s ejecutándose en el puerto 8080", workerName)
-
-	consulClient := consul.NewClient(consulAddress)
-	maintenanceDone := make(chan struct{})
+	grpcErrors := make(chan error, 1)
 	go func() {
-		defer close(maintenanceDone)
-		consulClient.Maintain(ctx, workerName, workerHost)
+		log.Printf("[%s] gRPC escuchando en :50051", workerName)
+		grpcErrors <- grpcServer.Serve(listener)
 	}()
 
+	// Se conserva el heartbeat HTTP para Consul y para clientes anteriores.
+	httpServer := &http.Server{Addr: ":8080", Handler: routes.SetupRoutes(predictionController)}
+	httpErrors := make(chan error, 1)
+	go func() {
+		log.Printf("[%s] HTTP/heartbeat escuchando en :8080", workerName)
+		httpErrors <- httpServer.ListenAndServe()
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	select {
-	case <-ctx.Done():
-		log.Printf("[WORKER] apagando %s", workerName)
-	case err := <-serverErrors:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("[WORKER] error del servidor: %v", err)
+	case <-stop:
+		log.Printf("[%s] apagado solicitado", workerName)
+	case err := <-grpcErrors:
+		log.Printf("[%s] error servidor gRPC: %v", workerName, err)
+	case err := <-httpErrors:
+		log.Printf("[%s] error servidor HTTP: %v", workerName, err)
+	}
+
+	if cancelConsul != nil {
+		cancelConsul()
+	}
+	if consulClient != nil {
+		deregisterCtx, deregisterCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := consulClient.Deregister(deregisterCtx, workerName); err != nil {
+			log.Printf("[%s] Error retirando servicio de Consul: %v", workerName, err)
 		}
+		deregisterCancel()
 	}
-	stop() // Detiene el bucle de mantenimiento antes del deregistro.
-	<-maintenanceDone
 
-	deregCtx, cancelDereg := context.WithTimeout(context.Background(), 4*time.Second)
-	if err := consulClient.Deregister(deregCtx, workerName); err != nil {
-		log.Printf("[CONSUL] fallo en deregistro de %s: %v", workerName, err)
-	} else {
-		log.Printf("[CONSUL] %s eliminado del registro", workerName)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(ctx); err != nil {
+		log.Printf("Error cerrando HTTP: %v", err)
 	}
-	cancelDereg()
-
-	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 35*time.Second)
-	defer cancelShutdown()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		log.Printf("[WORKER] cierre no completado: %v", err)
-		_ = server.Close()
-	}
+	// Detiene RPCs activas con gracia; se puede agotar docker stop_grace_period.
+	grpcServer.GracefulStop()
 }

@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package prediction.v1;
+
+// El modulo principal Go se llama "worker" y ambos servicios reutilizan este contrato.
+option go_package = "worker/pb;pb";
+
+service PredictionService {
+  // Ejecuta las predicciones para un subconjunto de partidos.
+  rpc PredictBatch (BatchRequest) returns (WorkerResponse);
+  // Permite comprobar disponibilidad por gRPC.
+  rpc Health (HealthRequest) returns (HealthResponse);
+}
+
+message PredictionRecord {
+  int64 id = 1;
+  double home_avg_goals_last5 = 2;
+}
+
+message BatchRequest {
+  repeated PredictionRecord records = 1;
+}
+
+message Prediction {
+  int64 id = 1;
+  double prediction = 2;
+}
+
+message WorkerResponse {
+  string worker = 1;
+  int32 processed = 2;
+  repeated Prediction predictions = 3;
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  string status = 1;
+  string worker = 2;
+}

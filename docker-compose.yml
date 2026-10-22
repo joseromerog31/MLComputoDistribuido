@@ -25,6 +25,8 @@ services:
       WORKER_NAME: worker-1
       WORKER_HOST: worker-1
       CONSUL_HTTP_ADDR: http://consul:8500
+    ports:
+      - "127.0.0.1:50051:50051"
     depends_on:
       consul:
         condition: service_healthy
@@ -36,6 +38,8 @@ services:
       WORKER_NAME: worker-2
       WORKER_HOST: worker-2
       CONSUL_HTTP_ADDR: http://consul:8500
+    ports:
+      - "127.0.0.1:50052:50051"
     depends_on:
       consul:
         condition: service_healthy
@@ -47,6 +51,8 @@ services:
       WORKER_NAME: worker-3
       WORKER_HOST: worker-3
       CONSUL_HTTP_ADDR: http://consul:8500
+    ports:
+      - "127.0.0.1:50053:50051"
     depends_on:
       consul:
         condition: service_healthy
@@ -54,7 +60,8 @@ services:
 
   coordinator:
     build:
-      context: ./coordinator
+      context: .
+      dockerfile: coordinator/Dockerfile
     environment:
       CONSUL_HTTP_ADDR: http://consul:8500
       DATABASE_URL: "host=go_db user=postgres password=postgres dbname=postgres sslmode=disable"
