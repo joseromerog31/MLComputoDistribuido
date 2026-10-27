@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package prediction.v1;
 
-// El modulo principal Go se llama "worker" y ambos servicios reutilizan este contrato.
+// El modulo principal Go se llama "worker" y ambos servicios lo reutilizan
 option go_package = "worker/pb;pb";
 
 service PredictionService {
