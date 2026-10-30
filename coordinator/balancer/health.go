@@ -9,20 +9,19 @@ import (
 	"worker/pb"
 )
 
+// El balanceador ahora comprueba el mismo protocolo que utiliza para predecir.
 func (lb *LoadBalancer) checkBackend(backend *Backend) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-
 	response, err := backend.Client.Health(ctx, &pb.HealthRequest{})
 	alive := err == nil && response != nil && response.GetStatus() == "ok"
-
 	previous := backend.IsAlive()
 	backend.SetAlive(alive)
 	if previous != alive {
 		if alive {
-			log.Printf("[GRPC HEALTH] %s disponible", backend.Name)
+			log.Printf("[GRPC] %s disponible", backend.Name)
 		} else {
-			log.Printf("[GRPC HEALTH] %s dejo de responder: %v", backend.Name, err)
+			log.Printf("[GRPC] %s no responde: %v", backend.Name, err)
 		}
 	}
 }

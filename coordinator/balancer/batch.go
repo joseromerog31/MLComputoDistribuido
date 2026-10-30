@@ -9,27 +9,22 @@ import (
 	"worker/pb"
 )
 
-// Los DTO HTTP del Coordinator se mantienen como estaban.
 type PredictionRecord struct {
 	ID                int64   `json:"id"`
 	HomeAvgGoalsLast5 float64 `json:"home_avg_goals_last5"`
 }
-
 type BatchRequest struct {
 	Records []PredictionRecord `json:"records"`
 }
-
 type Prediction struct {
 	ID         int64   `json:"id"`
 	Prediction float64 `json:"prediction"`
 }
-
 type WorkerResponse struct {
 	Worker      string       `json:"worker"`
 	Processed   int          `json:"processed"`
 	Predictions []Prediction `json:"predictions"`
 }
-
 type BatchResponse struct {
 	TotalRecords int              `json:"total_records"`
 	WorkersUsed  int              `json:"workers_used"`
@@ -47,7 +42,6 @@ func (lb *LoadBalancer) GetHealthyBackends() []*Backend {
 	return healthy
 }
 
-// Mantiene el reparto equilibrado que ya usaba el proyecto.
 func splitBatch(records []PredictionRecord, workers int) [][]PredictionRecord {
 	if len(records) == 0 || workers <= 0 {
 		return nil
@@ -56,8 +50,7 @@ func splitBatch(records []PredictionRecord, workers int) [][]PredictionRecord {
 		workers = len(records)
 	}
 	chunks := make([][]PredictionRecord, workers)
-	baseSize := len(records) / workers
-	remainder := len(records) % workers
+	baseSize, remainder := len(records)/workers, len(records)%workers
 	start := 0
 	for i := 0; i < workers; i++ {
 		size := baseSize
@@ -71,36 +64,30 @@ func splitBatch(records []PredictionRecord, workers int) [][]PredictionRecord {
 	return chunks
 }
 
-// Ahora transmite mensajes Protobuf por gRPC, no JSON por HTTP.
 func sendChunk(backend *Backend, records []PredictionRecord) (WorkerResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-
 	request := &pb.BatchRequest{Records: make([]*pb.PredictionRecord, 0, len(records))}
 	for _, record := range records {
 		request.Records = append(request.Records, &pb.PredictionRecord{
 			Id: record.ID, HomeAvgGoalsLast5: record.HomeAvgGoalsLast5,
 		})
 	}
-
 	response, err := backend.Client.PredictBatch(ctx, request)
 	if err != nil {
-		backend.SetAlive(false) // Se recuperara en el siguiente health check.
+		backend.SetAlive(false)
 		return WorkerResponse{}, fmt.Errorf("gRPC PredictBatch a %s: %w", backend.Name, err)
 	}
 	if response == nil || int(response.GetProcessed()) != len(records) || len(response.GetPredictions()) != len(records) {
 		backend.SetAlive(false)
-		return WorkerResponse{}, fmt.Errorf("%s devolvio una cantidad incorrecta de predicciones", backend.Name)
+		return WorkerResponse{}, fmt.Errorf("%s devolvió una cantidad incorrecta de predicciones", backend.Name)
 	}
-
 	predictions := make([]Prediction, 0, len(response.GetPredictions()))
 	for _, p := range response.GetPredictions() {
 		if p == nil {
-			return WorkerResponse{}, fmt.Errorf("%s devolvio una prediccion nula", backend.Name)
+			return WorkerResponse{}, fmt.Errorf("%s devolvió una predicción nula", backend.Name)
 		}
-		predictions = append(predictions, Prediction{
-			ID: p.GetId(), Prediction: p.GetPrediction(),
-		})
+		predictions = append(predictions, Prediction{ID: p.GetId(), Prediction: p.GetPrediction()})
 	}
 	return WorkerResponse{
 		Worker: response.GetWorker(), Processed: int(response.GetProcessed()), Predictions: predictions,
@@ -109,9 +96,11 @@ func sendChunk(backend *Backend, records []PredictionRecord) (WorkerResponse, er
 
 func (lb *LoadBalancer) DistributeBatch(records []PredictionRecord) (BatchResponse, error) {
 	if len(records) == 0 {
-		return BatchResponse{}, fmt.Errorf("batch vacio")
+		return BatchResponse{}, fmt.Errorf("batch vacío")
 	}
-
+	// IMPORTANTE: los backends nuevos comienzan con Alive=false.
+	// Comprobar por gRPC antes de seleccionar los trabajadores disponibles.
+	lb.checkAllBackends()
 	backends := lb.GetHealthyBackends()
 	if len(backends) == 0 {
 		return BatchResponse{}, fmt.Errorf("no hay workers gRPC disponibles")
@@ -122,7 +111,6 @@ func (lb *LoadBalancer) DistributeBatch(records []PredictionRecord) (BatchRespon
 	}
 	backends = backends[:workerCount]
 	chunks := splitBatch(records, workerCount)
-
 	results := make([]WorkerResponse, workerCount)
 	errors := make([]error, workerCount)
 	var wg sync.WaitGroup
@@ -134,7 +122,6 @@ func (lb *LoadBalancer) DistributeBatch(records []PredictionRecord) (BatchRespon
 		}(i)
 	}
 	wg.Wait()
-
 	allPredictions := make([]Prediction, 0, len(records))
 	for i, workerErr := range errors {
 		if workerErr != nil {
