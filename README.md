@@ -1,26 +1,11 @@
 ## Objetivo y características
 
-El objetivo es distribuir la inferencia de un modelo de regresión entre varias instancias de un servicio, en lugar de ejecutar todo el lote en un único proceso.
-
 - Consultar registros y características (`home_avg_goals_last5`) desde PostgreSQL.
 - Dividir un lote entre los workers disponibles.
 - Ejecutar las predicciones en Python y devolver los resultados como JSON.
 - Descubrir workers registrados como `ml-worker` mediante Consul.
 - Incorporar gRPC y Protocol Buffers para la comunicación interna entre coordinador y workers.
 - Incorporar Kafka para procesar tareas de manera asíncrona y consultar posteriormente su estado.
-- Presentar resultados, distribución por worker e historial local en una interfaz web opcional.
-
-## Tecnologías
-
-- **Go:** API HTTP, coordinador, workers, descubrimiento, clientes gRPC y mensajería.
-- **Python 3.12:** inferencia del modelo ML.
-- **PostgreSQL 12:**
-- **Docker y Docker Compose:** construcción y despliegue de servicios.
-- **Nginx:** reverse proxy y alojamiento del frontend.
-- **Consul 1.22.7:** registro y descubrimiento de instancias saludables.
-- **gRPC y Protocol Buffers:**
-- **Apache Kafka 3.8.0:** broker de mensajes y tópicos para trabajo asíncrono.
-- **HTML, CSS y JavaScript:** UI.
 
 ## Estructura del proyecto
 
@@ -112,12 +97,12 @@ docker compose \
 
 ### Rutas del coordinador
 
-| Método | Ruta del coordinador | Uso | Estado |
-|---|---|---|---|
-| `GET` | `/health` | Comprobar respuesta del coordinador. | Publicado. |
-| `POST` | `/predict-batch` | Ejecutar un lote síncrono. | Publicado; depende de gRPC operativo. |
-| `POST` | `/predict-batch-async` | Encolar un lote y obtener un `job_id`. | Requiere la integración local del controlador asíncrono. |
-| `GET` | `/jobs/{id}` | Consultar un trabajo asíncrono. | Requiere la integración local del controlador asíncrono. |
+| Método | Ruta del coordinador | Uso |
+|---|---|---|
+| `GET` | `/health` | Comprobar respuesta del coordinador. |
+| `POST` | `/predict-batch` | Ejecutar un lote síncrono. |
+| `POST` | `/predict-batch-async` | Encolar un lote y obtener un `job_id`. |
+| `GET` | `/jobs/{id}` | Consultar un trabajo asíncrono. |
 
 ### Frontend
 
@@ -188,6 +173,14 @@ Para revisar registros:
 docker compose -f docker-compose.yml -f docker-compose.kafka.yml \
   logs --tail=100 kafka kafka-init worker-1 worker-2 worker-3 coordinator
 ```
+Mandar una petición asíncrona:
+
+```bash
+curl -i -X POST \
+  http://localhost:8080/predict-batch-async \
+  -H "Content-Type: application/json" \
+  -d '{"limit":300}'
+```
 
 ## Consul y tolerancia a fallos
 
@@ -204,3 +197,21 @@ Restaurar el worker:
 ```bash
 docker compose start worker-2
 ```
+
+## Ejcutar tests de Go
+
+```bash
+go test ./...
+```
+
+## Tecnologías
+
+- **Go:** API HTTP, coordinador, workers, descubrimiento, clientes gRPC y mensajería.
+- **Python 3.12:** inferencia del modelo ML.
+- **PostgreSQL 12**
+- **Docker y Docker Compose:** construcción y despliegue de servicios.
+- **Nginx:** reverse proxy y alojamiento del frontend.
+- **Consul 1.22.7:** registro y descubrimiento de instancias saludables.
+- **gRPC y Protocol Buffers**
+- **Apache Kafka 3.8.0:** broker de mensajes y tópicos para trabajo asíncrono.
+- **HTML, CSS y JavaScript:** UI.
