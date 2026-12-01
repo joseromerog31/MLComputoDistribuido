@@ -1,0 +1,196 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-api
+  namespace: ml
+spec:
+  selector:
+    app: ml-api
+  ports:
+    - name: http
+      port: 9000
+      targetPort: 9000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-api
+  namespace: ml
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: ml-api
+  template:
+    metadata:
+      labels:
+        app: ml-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9000"
+    spec:
+      containers:
+        - name: api
+          image: ml-api:local
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 9000
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ml-database
+                  key: url
+            - name: KAFKA_BROKERS
+              value: kafka:9092
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: tempo:4318
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9000
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 9000
+          resources:
+            requests:
+              memory: 64Mi
+              cpu: 50m
+            limits:
+              memory: 384Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-coordinator
+  namespace: ml
+spec:
+  selector:
+    app: ml-coordinator
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: 9090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-coordinator
+  namespace: ml
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: ml-coordinator
+  template:
+    metadata:
+      labels:
+        app: ml-coordinator
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      containers:
+        - name: coordinator
+          image: ml-coordinator:local
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 9090
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ml-database
+                  key: url
+            - name: KAFKA_BROKERS
+              value: kafka:9092
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: tempo:4318
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+          resources:
+            requests:
+              memory: 80Mi
+              cpu: 70m
+            limits:
+              memory: 384Mi
+      volumes:
+        - name: tls
+          secret:
+            secretName: ml-coordinator-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-worker-headless
+  namespace: ml
+spec:
+  clusterIP: None
+  selector:
+    app: ml-worker
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-worker
+  namespace: ml
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: ml-worker
+  template:
+    metadata:
+      labels:
+        app: ml-worker
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      containers:
+        - name: worker
+          image: ml-worker:local
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 50051
+            - containerPort: 9090
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: tempo:4318
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+          resources:
+            requests:
+              memory: 128Mi
+              cpu: 100m
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: tls
+          secret:
+            secretName: ml-worker-tls
