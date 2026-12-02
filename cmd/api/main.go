@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"mlcluster/internal/app"
-	"mlcluster/internal/store"
-	"mlcluster/internal/telemetry"
+	"worker/internal/app"
+	"worker/internal/store"
+	"worker/internal/telemetry"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"

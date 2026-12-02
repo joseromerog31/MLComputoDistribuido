@@ -15,10 +15,10 @@ import (
 	"syscall"
 	"time"
 
-	"mlcluster/internal/app"
-	"mlcluster/internal/security"
-	"mlcluster/internal/store"
-	"mlcluster/internal/telemetry"
+	"worker/internal/app"
+	"worker/internal/security"
+	"worker/internal/store"
+	"worker/internal/telemetry"
 	"worker/pb"
 
 	"github.com/jackc/pgx/v5/pgxpool"

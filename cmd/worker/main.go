@@ -11,10 +11,10 @@ import (
 	"syscall"
 	"time"
 
-	"mlcluster/internal/security"
-	"mlcluster/internal/telemetry"
 	"worker/controllers"
 	"worker/grpcservice"
+	"worker/internal/security"
+	"worker/internal/telemetry"
 	"worker/pb"
 
 	"github.com/prometheus/client_golang/prometheus"

@@ -5,7 +5,7 @@ set -euo pipefail
 D="$(mktemp -d)"
 trap 'rm -rf "$D"' EXIT
 
-kubectl apply -f cluster/k8s/namespace.yaml
+kubectl apply -f k8s/namespace.yaml
 
 if ! kubectl -n ml get secret ml-database >/dev/null 2>&1; then
   PASS="$(openssl rand -hex 16)"

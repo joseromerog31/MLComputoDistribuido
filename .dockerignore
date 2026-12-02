@@ -1,21 +1,18 @@
 .git
 .gitignore
-.venv
-__pycache__
+
+.venv/
+__pycache__/
 *.pyc
 *.pyo
-*.swp
-.DS_Store
 
-worker
+.DS_Store
+*.swp
 *.test
 coverage.out
 
-coordinator/
-database/
-data/
-nginx/
-
 README.md
 LICENSE
-docker-compose.yml
+INSTRUCCIONES_APLICACION.md
+
+docker-compose*.yml
