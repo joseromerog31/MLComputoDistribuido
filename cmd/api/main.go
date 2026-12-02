@@ -168,6 +168,9 @@ func main() {
 	}
 	mux.HandleFunc("/predict-batch-async", func(w http.ResponseWriter, r *http.Request) { submit(w, r, false) })
 	mux.HandleFunc("/predict-batch", func(w http.ResponseWriter, r *http.Request) { submit(w, r, true) })
+
+	mux.Handle("/", http.FileServer(http.Dir("./frontend")))
+
 	srv := &http.Server{Addr: ":9000", Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()

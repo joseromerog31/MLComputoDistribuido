@@ -27,6 +27,7 @@ RUN apk add --no-cache ca-certificates
 WORKDIR /app
 
 COPY --from=builder /out/ml-api ./ml-api
+COPY frontend ./frontend
 
 USER 10001:10001
 
