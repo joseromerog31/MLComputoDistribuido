@@ -1,0 +1,20 @@
+.app-shell { display: block; min-height: 100vh; }
+.main-column { min-height: 100vh; }
+main { max-width: 1440px; }
+.ml-header-context { margin-left: 8px; }
+.ml-run-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); }
+.ml-select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #475569; border-radius: 8px; font: inherit; color: inherit; background: transparent; }
+.ml-select option { color: #0f172a; background: #f8fafc; }
+.ml-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ml-break, .dist-meta span { overflow-wrap: anywhere; min-width: 0; }
+.ml-state { display: inline-block; padding: 3px 8px; border: 1px solid currentColor; border-radius: 12px; font-size: 12px; white-space: nowrap; }
+.ml-state.completed { color: #14b8a6; }
+.ml-state.failed { color: #ef4444; }
+.ml-state.queued, .ml-state.processing { color: #d97706; }
+#current-id { display: block; margin: 8px 0; }
+#activity-list .activity-row { flex-wrap: wrap; }
+#activity-list .activity-content strong { white-space: normal; overflow-wrap: anywhere; }
+.ml-history-button { flex-shrink: 0; }
+button:disabled { cursor: not-allowed; opacity: .6; }
+@media (max-width: 900px) { .ml-run-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 700px) { .ml-header-context { display: none; } }
