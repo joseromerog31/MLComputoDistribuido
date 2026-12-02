@@ -1,52 +1,58 @@
 ## Objetivo y características
 
-- Consultar registros y características (`home_avg_goals_last5`) desde PostgreSQL.
-- Dividir un lote entre los workers disponibles.
-- Ejecutar las predicciones en Python y devolver los resultados como JSON.
-- Descubrir workers registrados como `ml-worker` mediante Consul.
-- Incorporar gRPC y Protocol Buffers para la comunicación interna entre coordinador y workers.
-- Incorporar Kafka para procesar tareas de manera asíncrona y consultar posteriormente su estado.
+El proyecto tiene como objetivo distribuir la inferencia de un modelo de regresión de Machine Learning entre múltiples instancias de un servicio, utilizando registros de partidos de la Liga MX almacenados en PostgreSQL.
+
+El sistema implementa una arquitectura de microservicios desplegada en Kubernetes, incorporando comunicación mediante gRPC, mensajería asíncrona mediante Kafka, seguridad mediante mTLS y herramientas de observabilidad.
 
 ## Estructura del proyecto
 
 ```text
 MLComputoDistribuido/
-├── consul/                       # Registro/mantenimiento de los workers
-├── controllers/                  # Lógica HTTP del worker
+├── cmd/
+│   ├── api/
+│   │   └── main.go               # Arranque de la API HTTP y frontend
+│   ├── coordinator/
+│   │   └── main.go               # Coordinación y distribución de tareas
+│   └── worker/
+│       └── main.go               # Arranque del servicio de inferencia
+├── controllers/                  # Lógica de procesamiento de predicciones
 ├── coordinator/
-│   ├── balancer/                 # Distribución de lotes, clientes gRPC y health
-│   ├── controllers/              # Endpoints de procesamiento síncrono/asíncrono
-│   ├── discovery/                # Consulta a Consul
-│   ├── kafkamq/                  # Comunicación con Kafka
-│   ├── models/                   # Consulta de características a PostgreSQL
-│   ├── routes/                   # Rutas HTTP del coordinador
-│   └── main.go
+│   ├── balancer/                 # Distribución de lotes entre workers
+│   ├── controllers/              # Gestión de solicitudes de procesamiento
+│   ├── discovery/                # Descubrimiento de workers en Kubernetes
+│   ├── kafkamq/                  # Producción y gestión de mensajes Kafka
+│   ├── models/                   # Consultas y persistencia en PostgreSQL
+│   └── routes/                   # Definición de rutas HTTP
 ├── data/                         # Datos de entrada de la Liga MX
-├── database/                     # Scripts SQL de inicialización e importación
-├── frontend/                     # Interfaz HTML/CSS/JavaScript
-├── grpcservice/                  # Implementación relacionada con gRPC
-├── kafkamq/                      # Consumo de tareas Kafka en workers
-├── ml/                           # Modelo y scripts de Python
-├── nginx/                        # Configuraciones del proxy
+├── database/                     # Inicialización y configuración de PostgreSQL
+├── frontend/                     # Interfaz HTML, CSS y JavaScript
+├── grpcservice/                  # Implementación de servicios y clientes gRPC
+├── kafkamq/                      # Procesamiento de mensajes Kafka
+├── k8s/                          # Manifiestos y configuración de Kubernetes
+│   ├── apps.yaml                 # Microservicios, deployments y services
+│   └── kafka.yaml                # Configuración del clúster Kafka
+├── ml/                           # Modelo de regresión y scripts de Python
 ├── pb/                           # Código Go generado desde Protobuf
-├── proto/prediction.proto        # Contrato del servicio gRPC
-├── routes/                       # Rutas HTTP del worker
-├── scripts/                      # Scripts de apoyo/pruebas
-├── main.go                       # Arranque de un worker
-├── docker-compose.yml            # Servicios base
-├── docker-compose.frontend.yml   # Activación de la interfaz
-├── docker-compose.kafka.yml      # Broker, tópicos y configuración Kafka
-├── Dockerfile                    # Imagen de worker
-└── README.md
+├── proto/
+│   └── prediction.proto          # Contrato de comunicación gRPC
+├── scripts/
+│   ├── create-secrets.sh         # Generación de secretos y certificados
+│   ├── deploy.sh                 # Construcción de imágenes y despliegue
+│   ├── generate-proto.sh         # Generación de código gRPC y Protobuf
+│   ├── smoke-test.sh             # Prueba de integración del sistema
+│   ├── test-fault-tolerance.sh   # Pruebas de tolerancia a fallos
+│   └── test-mtls-grpc.sh         # Pruebas de seguridad y comunicación gRPC
+├── Dockerfile                    # Construcción de imágenes de microservicios
+└── README.md                     # Documentación del proyecto
 ```
 
 ## Requisitos
 
-- Docker Engine y el complemento **Docker Compose** (`docker compose`).
-- Git para clonar el repositorio.
-- `curl` para las pruebas HTTP.
-- `grpcurl` únicamente si se van a comprobar los endpoints gRPC directamente.
-- Un navegador para la interfaz y la consola del Consul.
+- Docker.
+- Minikube.
+- Kubernetes CLI (kubectl).
+- Go.
+- Una máquina con mínimo 16 GB de RAM y aprox. 30 GB libres de espacio
 
 ## Instalación y ejecución
 
@@ -57,161 +63,95 @@ git clone https://github.com/joseromerog31/MLComputoDistribuido.git
 cd MLComputoDistribuido
 ```
 
-### 2. Iniciar los servicios
+### 2. Crear el cluster de minikube
 
 ```bash
-docker compose \
-  -f docker-compose.yml \
-  -f docker-compose.frontend.yml \
-  -f docker-compose.kafka.yml \
-  up --build -d
+minikube start --driver=docker --cpus=4 --memory=8192 --disk-size=20g
 ```
 
-Para seguir los logs:
+Para ver que kubernetes está activo:
 
 ```bash
-docker compose logs --tail=100 coordinator worker-1 worker-2 worker-3
-docker compose logs --tail=100 consul
+minikube status
+kubectl get nodes
 ```
 
-### 3. Verificar que el sistema responde
-
+### 3. Desplegar el proyecto
 
 ```bash
-curl -i http://localhost:8080/health
+bash scripts/deploy.sh
 ```
 
-### 4. Detener los contenedores
-
-Usa la misma combinación de archivos Compose con la que iniciaste el sistema. Por ejemplo, para la configuración completa:
+Si ya se había creado el cluster:
 
 ```bash
-docker compose \
-  -f docker-compose.yml \
-  -f docker-compose.frontend.yml \
-  -f docker-compose.kafka.yml \
-  down
+minikube start
+bash cluster/scripts/deploy.sh
 ```
 
-## Endpoints HTTP
+### 4. Acceso al sistema
 
-### Rutas del coordinador
-
-| Método | Ruta del coordinador | Uso |
-|---|---|---|
-| `GET` | `/health` | Comprobar respuesta del coordinador. |
-| `POST` | `/predict-batch` | Ejecutar un lote síncrono. |
-| `POST` | `/predict-batch-async` | Encolar un lote y obtener un `job_id`. |
-| `GET` | `/jobs/{id}` | Consultar un trabajo asíncrono. |
-
-### Frontend
+En una terminal independiente ejecutar:
 
 ```bash
-http://localhost:8080/
+kubectl -n ml port-forward svc/ml-api 8080:9000
 ```
 
-### Consul
+Y en otra:
 
 ```bash
-http://localhost:8500/ui/dc1/services
+kubectl -n ml port-forward svc/grafana 3000:3000
 ```
 
-## Pruebas de gRPC y Protobuf
-
-El contrato se encuentra en `proto/prediction.proto`. Declara el servicio `prediction.v1.PredictionService` y dos métodos:
-
-| RPC | Propósito |
-|---|---|
-| `Health(HealthRequest)` | Comprobar el estado de un worker por gRPC. |
-| `PredictBatch(BatchRequest)` | Enviar registros para obtener predicciones. |
-
-Las pruebas usan `-proto` para leer el contrato; **no necesitan un archivo `prediction.protoset`** ni dependen de que el servidor tenga habilitada la reflexión gRPC.
-
-### Verificar salud de un worker
+### 5. Construcción de imágenes y despliegue del proyecto en Kubernetes.
 
 ```bash
-grpcurl -plaintext \
-  -import-path proto \
-  -proto prediction.proto \
-  -d '{}' \
-  localhost:50051 \
-  prediction.v1.PredictionService/Health
+deploy.sh
 ```
 
-### Ejecutar una inferencia gRPC
+### 6. Creación de los secretos utilizados por el sistema.
 
 ```bash
-grpcurl -plaintext \
-  -import-path proto \
-  -proto prediction.proto \
-  -d '{"records":[{"id":"1","homeAvgGoalsLast5":1.2},{"id":"2","homeAvgGoalsLast5":2.1}]}' \
-  localhost:50051 \
-  prediction.v1.PredictionService/PredictBatch
+create-secrets.sh
 ```
 
-## Mensajería asíncrona con Kafka
-
-La configuración `docker-compose.kafka.yml` agrega un broker Kafka y un contenedor de inicialización. Se definen **tres tópicos, con tres particiones cada uno**:
-
-| Tópico | Uso |
-|---|---|
-| `ml.predictions.requests` | Publicación de tareas para los workers. |
-| `ml.predictions.results` | Publicación de resultados. |
-| `ml.predictions.errors` | Publicación de errores de procesamiento. |
-
-### Verificar los tópicos
+### 7. REcuperar la contraseña de Grafana.
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.kafka.yml \
-  exec kafka /opt/kafka/bin/kafka-topics.sh \
-  --bootstrap-server kafka:9092 --list
+kubectl get secret grafana -n ml -o jsonpath='{.data.admin-password}' | base64 -d; echo
 ```
 
-Para revisar registros:
+### 8. Smoke test
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.kafka.yml \
-  logs --tail=100 kafka kafka-init worker-1 worker-2 worker-3 coordinator
+bash scripts/smoke-test.sh
 ```
-Mandar una petición asíncrona:
+Verifica: 
+_ Disponibilidad de la API mediante /health.
+- Creación de trabajos asíncronos.
+- Procesamiento de mensajes mediante Kafka.
+- Comunicación entre servicios mediante gRPC.
+- Consulta de registros en PostgreSQL.
+- Distribución de registros entre los workers.
+- Obtención de las predicciones.
+- Finalización del trabajo con estado completed.
+
+### 9. Tolerancia a fallos
 
 ```bash
-curl -i -X POST \
-  http://localhost:8080/predict-batch-async \
-  -H "Content-Type: application/json" \
-  -d '{"limit":300}'
+bash scripts/test-fault-tolerance.sh
 ```
+Esta prueba verifica que el sistema puede continuar operando ante la pérdida de instancias del servicio Worker.
 
-## Consul y tolerancia a fallos
-
-### Prueba de tolerancia a fallos
-
-Con el sistema iniciado, detener un worker:
+### 10. Seguridad mTLS y comunicación gRPC
 
 ```bash
-docker compose stop worker-2
+bash scripts/test-fault-tolerance.sh
 ```
+Esta prueba verifica la comunicación segura entre servicios mediante gRPC y la autenticación mutua mediante certificados digitales.
 
-Restaurar el worker:
+### 11. Detener los contenedores
 
 ```bash
-docker compose start worker-2
+minikube stop
 ```
-
-## Ejcutar tests de Go
-
-```bash
-go test ./...
-```
-
-## Tecnologías
-
-- **Go:** API HTTP, coordinador, workers, descubrimiento, clientes gRPC y mensajería.
-- **Python 3.12:** inferencia del modelo ML.
-- **PostgreSQL 12**
-- **Docker y Docker Compose:** construcción y despliegue de servicios.
-- **Nginx:** reverse proxy y alojamiento del frontend.
-- **Consul 1.22.7:** registro y descubrimiento de instancias saludables.
-- **gRPC y Protocol Buffers**
-- **Apache Kafka 3.8.0:** broker de mensajes y tópicos para trabajo asíncrono.
-- **HTML, CSS y JavaScript:** UI.

@@ -1,4 +1,4 @@
-# Kafka KRaft: Controller y Broker separados (Apache Kafka 3.8.0)
+# Kafka KRaft: Controller y Broker separados
 # Se mantiene el nombre 'kafka' del Service para los clientes en el namespace ml.
 apiVersion: v1
 kind: Service
