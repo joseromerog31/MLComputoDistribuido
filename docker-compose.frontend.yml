@@ -1,5 +1,0 @@
-services:
-  nginx:
-    volumes:
-      - ./nginx/nginx.frontend.conf:/etc/nginx/nginx.conf:ro
-      - ./frontend:/usr/share/nginx/html:ro
